@@ -1,5 +1,5 @@
 import numpy as np
-from model import simulate
+from src.model import simulate
 
 def simulate_loads(forces, params, t_max, n_runs, rng):
     """Simulate the mean velocity for each load in `forces`.
