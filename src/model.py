@@ -26,29 +26,54 @@ def backward_step_rate(F, k_b0, d_b, kBT=KBT):
     "Backward step rate (1/s) under hindering load F (pN), Bell's law."
     return k_b0 * np.exp(d_b * F / kBT)
 
+def chemical_rate(F, k_c, d_c=0.0, kBT=KBT):
+    """Rate (1/s) of the chemical step in state 1 under hindering load F (pN).
+
+    k_c(F) = k_c * exp(-d_c * F / kBT), where k_c is the rate at zero load.
+    With d_c = 0 (default) the chemical step is load independent, as in
+    Ariga et al. (2018). A positive d_c tests assumption A10.
+    """
+    return k_c * np.exp(-d_c * F / kBT)
+
+
+
 def p_forward(k_f, k_b):
     "Probability that a step taken from state 2 is forward."
     return k_f / (k_f + k_b)
 
-def mean_velocity(F, k_f0, k_b0, k_c, d_f, d_b, d=STEP, kBT=KBT):
-    "Analytical steady-state velocity (nm/s), Eq. (6) in Ariga et al. (2018)."
+def stall_force(k_f0, k_b0, d_f, d_b, kBT=KBT):
+    """Analytical stall force (pN), where k_f(F) = k_b(F).
+
+    F_stall = kBT * ln(k_f0 / k_b0) / (d_f + d_b). Independent of k_c and d_c.
+    """
+    return kBT * np.log(k_f0 / k_b0) / (d_f + d_b)
+
+def mean_velocity(F, k_f0, k_b0, k_c, d_f, d_b, d_c=0.0, d=STEP, kBT=KBT):
+    """Analytical steady-state velocity (nm/s), Eq. (6) in Ariga et al. (2018).
+
+    If k_c is infinite (no chemical state), this reduces to v = d * (k_f - k_b).
+    """
     k_f = forward_step_rate(F, k_f0, d_f, kBT)
     k_b = backward_step_rate(F, k_b0, d_b, kBT)
-    return d * (k_f - k_b) * k_c / (k_f + k_b + k_c)
+    if np.isinf(k_c):
+        return d * (k_f - k_b)
+    k_c_F = chemical_rate(F, k_c, d_c, kBT)
+    return d * (k_f - k_b) * k_c_F / (k_f + k_b + k_c_F)
 
-def simulate(F, k_f0, k_b0, k_c, d_f, d_b, t_max, rng, d=STEP, kBT=KBT):
+def simulate(F, k_f0, k_b0, k_c, d_f, d_b, t_max, rng, d_c=0.0, d=STEP, kBT=KBT):
     """Simulate one kinesin trajectory under constant load F with the Gillespie algorithm.
 
     Returns arrays of step times (s) and positions (nm).
     """
     k_f = forward_step_rate(F, k_f0, d_f, kBT)
     k_b = backward_step_rate(F, k_b0, d_b, kBT)
+    k_c_F = chemical_rate(F, k_c, d_c, kBT)
     p_f = p_forward(k_f, k_b)
 
     t, x = 0.0, 0.0
     times, positions = [t], [x]
     while t < t_max:
-        t += time_until_atp(k_c, rng)                 # state 1 -> state 2
+        t += time_until_atp(k_c_F, rng)               # state 1 -> state 2
         t += time_until_step(k_f, k_b, rng)           # state 2: when
         x += d if rng.random() < p_f else -d          # state 2: which direction
         times.append(t)
