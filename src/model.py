@@ -35,7 +35,30 @@ def chemical_rate(F, k_c, d_c=0.0, kBT=KBT):
     """
     return k_c * np.exp(-d_c * F / kBT)
 
+def simulate_spring(kappa, k_f0, k_b0, k_c, d_f, d_b, t_max, rng,
+                    d_c=0.0, d=STEP, kBT=KBT):
+    """Simulate one kinesin trajectory pulling against a linear spring.
 
+    The load is elastic, F = kappa * x, with the spring anchored at x = 0.
+    This replaces the constant-load assumption (A11). The load only changes
+    when the motor steps, so the rates are recomputed once per cycle and the
+    Gillespie algorithm remains exact.
+
+    Returns arrays of step times (s) and positions (nm).
+    """
+    t, x = 0.0, 0.0
+    times, positions = [t], [x]
+    while t < t_max:
+        F = kappa * x                                   # current load (pN)
+        k_f = forward_step_rate(F, k_f0, d_f, kBT)
+        k_b = backward_step_rate(F, k_b0, d_b, kBT)
+        k_c_F = chemical_rate(F, k_c, d_c, kBT)
+        t += time_until_atp(k_c_F, rng)                 # state 1 -> state 2
+        t += time_until_step(k_f, k_b, rng)             # state 2: when
+        x += d if rng.random() < p_forward(k_f, k_b) else -d
+        times.append(t)
+        positions.append(x)
+    return np.array(times), np.array(positions)
 
 def p_forward(k_f, k_b):
     "Probability that a step taken from state 2 is forward."
@@ -79,3 +102,20 @@ def simulate(F, k_f0, k_b0, k_c, d_f, d_b, t_max, rng, d_c=0.0, d=STEP, kBT=KBT)
         times.append(t)
         positions.append(x)
     return np.array(times), np.array(positions)
+
+
+def numerical_stall_force(params, F_max=30.0, n_points=30001):
+    """Stall force (pN) found numerically as the zero of the analytical velocity.
+
+    Evaluates mean_velocity on a fine grid of loads from 0 to F_max and
+    interpolates linearly at the first sign change. Unlike stall_force, this
+    makes no assumption about which parameters enter the stall condition.
+    Returns np.nan if the velocity does not change sign below F_max.
+    """
+    F = np.linspace(0.0, F_max, n_points)
+    v = mean_velocity(F, **params)
+    idx = np.where(np.diff(np.sign(v)) != 0)[0]
+    if len(idx) == 0:
+        return np.nan
+    i = idx[0]
+    return F[i] - v[i] * (F[i + 1] - F[i]) / (v[i + 1] - v[i])
